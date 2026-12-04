@@ -9,7 +9,7 @@ lighter blur/transparency values instead of the upstream defaults.
 diff --git a/root/etc/config/argon b/root/etc/config/argon
 --- a/root/etc/config/argon
 +++ b/root/etc/config/argon
-@@ -1,12 +1,12 @@
+@@ -1,12 +1,14 @@
  config global
 -	option login_style 'classic'
  	option primary '#5e72e4'
@@ -30,3 +30,5 @@ diff --git a/root/etc/config/argon b/root/etc/config/argon
 +	option dark_primary_mode 'auto'
 +	option dark_glass_mode 'inherit'
 +	option login_style 'centered'
++	option main_background '0'
++	option main_glass '1'
