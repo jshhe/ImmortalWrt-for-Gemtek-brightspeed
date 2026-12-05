@@ -1,0 +1,34 @@
+From: gerryyyds <gerryyyds@icloud.com>
+Subject: [PATCH] net: airoha: declare airoha_ppe_flow_stats_available() up front
+
+9999-15-net-airoha-report-unsupported-ppe-flow-stats added
+airoha_ppe_flow_stats_available() and calls it from
+airoha_ppe_debugfs_foe_show(), but the definition sits further down the
+file with no forward declaration. GCC 14 promotes the implicit
+declaration to an error, so airoha_ppe_debugfs.o never builds and
+target/linux fails before anything is packaged:
+
+  drivers/net/ethernet/airoha/airoha_ppe_debugfs.c:172:21: error:
+    implicit declaration of function 'airoha_ppe_flow_stats_available'
+  drivers/net/ethernet/airoha/airoha_ppe_debugfs.c:234:13: error:
+    conflicting types for 'airoha_ppe_flow_stats_available'
+
+Declare the helper before its first use. Same file, no behaviour change.
+
+Signed-off-by: gerryyyds <gerryyyds@icloud.com>
+---
+--- a/drivers/net/ethernet/airoha/airoha_ppe_debugfs.c
++++ b/drivers/net/ethernet/airoha/airoha_ppe_debugfs.c
+@@ -37,6 +37,12 @@
+ 		seq_printf(m, ":%d", *dest_port);
+ }
+ 
++/* airoha_ppe_debugfs_foe_show() and airoha_ppe_debugfs_summary_show() call
++ * this helper before its definition further down the file; declare it up
++ * front so GCC 14 does not reject the implicit declaration.
++ */
++static bool airoha_ppe_flow_stats_available(struct airoha_ppe *ppe);
++
+ static int airoha_ppe_debugfs_foe_show(struct seq_file *m, void *private,
+ 				       bool bind)
+ {
