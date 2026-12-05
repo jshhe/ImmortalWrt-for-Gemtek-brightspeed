@@ -49,3 +49,6 @@ git-src
 /diagnostics/
 /bugreport-xr1710g-cpu1-bit63/
 *.zip
+
+# Local build output (76 MB image, not source)
+/firmware-out/
