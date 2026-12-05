@@ -72,3 +72,4 @@ Signed-off-by: Chris Scott <gilroyscott1970@gmail.com>
 +
  	for (i = 0; i < ARRAY_SIZE(npu->cores); i++) {
  		struct airoha_npu_core *core = &npu->cores[i];
+ 
