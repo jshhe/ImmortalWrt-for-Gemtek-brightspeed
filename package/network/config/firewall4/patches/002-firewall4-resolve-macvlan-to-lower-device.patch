@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: gerryyyds <gerryyyds@icloud.com>
+Subject: [PATCH] firewall4: resolve a macvlan to its lower device
+
+resolve_lower_devices() expands a zone device into the physical devices a
+flowtable has to hook. It only recurses into devtype "vlan" and "bridge",
+and a macvlan reports devtype "ethernet", so a macvlan WAN is listed as
+itself.
+
+That is wrong for offloading. Frames of a macvlan WAN enter and leave
+through the lower device, and dev_fill_forward_path() resolves the egress
+to the lower DSA user port once macvlan provides ndo_fill_forward_path.
+nft_dev_path_info() then reports that lower device as the flow indev, and
+nft_flowtable_find_dev() rejects it because the flowtable only lists the
+macvlan: the flow silently stays on the software path.
+
+Treat a macvlan like a vlan and a bridge, i.e. recurse into its lower_*
+links, so the flowtable names the device the frames really use.
+
+Signed-off-by: gerryyyds <gerryyyds@icloud.com>
+---
+--- a/root/usr/share/ucode/fw4.uc
++++ b/root/usr/share/ucode/fw4.uc
+@@ -442,9 +442,19 @@ function resolve_lower_devices(devstatus, devname) {
+ 	let devs = [];
+ 
+ 	if (dir) {
+-		switch (devstatus[devname]?.devtype) {
++		let devtype = devstatus[devname]?.devtype;
++
++		/* A macvlan reports devtype "ethernet", but it is a stacked
++		   device: frames enter and leave through the lower device, so a
++		   flowtable has to name the lower device. */
++		if (devtype != 'vlan' && devtype != 'bridge' &&
++		    devstatus[devname]?.type == 'macvlan')
++			devtype = 'macvlan';
++
++		switch (devtype) {
+ 		case 'vlan':
+ 		case 'bridge':
++		case 'macvlan':
+ 			let e;
+ 
+ 			while ((e = dir.read()) != null)

@@ -1,0 +1,53 @@
+From: gerryyyds <gerryyyds@icloud.com>
+Subject: [PATCH] net: macvlan: add ndo_fill_forward_path
+
+macvlan has no ndo_fill_forward_path, so dev_fill_forward_path() stops at
+the macvlan device and reports it as the egress DEV_PATH_ETHERNET. Flow
+offload then hands the macvlan netdev to the Ethernet driver as the output
+device, and any driver that validates the egress device against its own
+port list rejects the flow.
+
+Airoha AN7581 (airoha_ppe.c) is such a driver: airoha_ppe_foe_entry_prepare()
+does netdev_priv(netdev) and requires the result to be one of its GDM
+devices, so a macvlan egress fails with -EINVAL and the flow stays on the
+software path. A macvlan WAN configured on top of a DSA user port is
+therefore never hardware offloaded in the upload direction.
+
+Report the macvlan as DEV_PATH_ETHERNET and continue the walk from the
+lower device, exactly like vlan_dev_fill_forward_path() does. The stack
+then resolves macvlan -> DSA user port -> conduit, the driver sees the DSA
+port it knows, and the offload succeeds. The first path entry still carries
+the macvlan device, so nft_dev_path_info() keeps the macvlan source MAC in
+h_source, which is what the egress frame must use.
+
+Signed-off-by: gerryyyds <gerryyyds@icloud.com>
+---
+--- a/drivers/net/macvlan.c
++++ b/drivers/net/macvlan.c
+@@ -1172,6 +1172,18 @@ static int macvlan_dev_get_iflink(const struct net_device *dev)
+ 	return READ_ONCE(vlan->lowerdev->ifindex);
+ }
+ 
++static int macvlan_fill_forward_path(struct net_device_path_ctx *ctx,
++				     struct net_device_path *path)
++{
++	struct macvlan_dev *vlan = netdev_priv(ctx->dev);
++
++	path->type = DEV_PATH_ETHERNET;
++	path->dev = ctx->dev;
++	ctx->dev = vlan->lowerdev;
++
++	return 0;
++}
++
+ static const struct ethtool_ops macvlan_ethtool_ops = {
+ 	.get_link		= ethtool_op_get_link,
+ 	.get_link_ksettings	= macvlan_ethtool_get_link_ksettings,
+@@ -1203,6 +1215,7 @@ static const struct net_device_ops macvlan_netdev_ops = {
+ 	.ndo_netpoll_cleanup	= macvlan_dev_netpoll_cleanup,
+ #endif
+ 	.ndo_get_iflink		= macvlan_dev_get_iflink,
++	.ndo_fill_forward_path	= macvlan_fill_forward_path,
+ 	.ndo_features_check	= passthru_features_check,
+ 	.ndo_hwtstamp_get	= macvlan_hwtstamp_get,
+ 	.ndo_hwtstamp_set	= macvlan_hwtstamp_set,
