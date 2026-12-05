@@ -1,0 +1,34 @@
+From: gerryyyds <gerryyyds@icloud.com>
+Subject: [PATCH] passwall2: honour DSCP 26 as a proxy bypass marker
+
+Traffic leaving a LAN host with DSCP 26 (AF31) is meant to bypass the
+transparent proxy. Game accelerators such as NetEase UU carry their tunnel
+in high UDP ports; pushing those through Xray adds a second NAT layer,
+raises latency and burns proxy bandwidth.
+
+Return early from both the mangle_prerouting jump and the redirect
+PSW2_NAT chain for such packets, so they follow the ordinary forward path
+and keep hardware offload.
+
+Signed-off-by: gerryyyds <gerryyyds@icloud.com>
+---
+--- a/luci-app-passwall2/root/usr/share/passwall2/nftables.sh
++++ b/luci-app-passwall2/root/usr/share/passwall2/nftables.sh
+@@ -808,6 +808,9 @@
+ 	# Only TCP, UDP Invalid.
+ 	nft "add rule $NFTABLE_NAME mangle_prerouting meta nfproto ipv4 meta l4proto tcp socket transparent 1 mark set ${FWMARK} counter accept comment PSW2_SOCKET"
+ 
++	# DSCP 26 (AF31) marks traffic that must bypass the proxy entirely,
++	# e.g. accelerators (NetEase UU) whose tunnels should stay direct.
++	nft "add rule $NFTABLE_NAME mangle_prerouting ip dscp 26 counter return comment \"DSCP-Bypass\""
+ 	nft "add rule $NFTABLE_NAME mangle_prerouting ip daddr != @$NFTSET_DIRECT ip protocol udp counter jump PSW2_MANGLE"
+ 	[ -n "${is_tproxy}" ] && nft "add rule $NFTABLE_NAME mangle_prerouting ip daddr != @$NFTSET_DIRECT ip protocol tcp counter jump PSW2_MANGLE"
+ 
+@@ -816,6 +819,7 @@
+ 		nft "add chain $NFTABLE_NAME PSW2_NAT"
+ 		nft "flush chain $NFTABLE_NAME PSW2_NAT"
+ 		nft "add rule $NFTABLE_NAME PSW2_NAT ip daddr @$NFTSET_VPS counter return"
++		nft "add rule $NFTABLE_NAME PSW2_NAT ip dscp 26 counter return comment \"DSCP-Bypass\""
+ 		nft "add rule $NFTABLE_NAME dstnat ip daddr != @$NFTSET_DIRECT ip protocol tcp counter jump PSW2_NAT"
+ 
+ 		nft "add chain $NFTABLE_NAME PSW2_OUTPUT_NAT"
