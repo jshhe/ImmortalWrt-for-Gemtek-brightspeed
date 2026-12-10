@@ -1,0 +1,26 @@
+From: Antigravity <antigravity@local>
+Subject: [PATCH] luci-app-passwall: bypass proxy for DSCP 26 (AF31) traffic
+
+Return early in PSW_MANGLE and PSW_NAT for packets marked with DSCP 26
+(AF31), allowing direct bypass for game accelerators and remote-control
+tunnels such as NetEase UU.
+
+---
+--- a/applications/luci-app-passwall/root/usr/share/passwall/nftables.sh
++++ b/applications/luci-app-passwall/root/usr/share/passwall/nftables.sh
+@@ -1168,6 +1168,7 @@
+ 	nft "flush chain $NFTABLE_NAME PSW_MANGLE"
+ 	nft "add rule $NFTABLE_NAME PSW_MANGLE ip daddr @$NFTSET_LAN counter return"
+ 	nft "add rule $NFTABLE_NAME PSW_MANGLE ip daddr @$NFTSET_VPS counter return"
++	nft "add rule $NFTABLE_NAME PSW_MANGLE ip dscp 26 counter return comment \"UU-DSCP-26\""
+ 	nft "add rule $NFTABLE_NAME PSW_MANGLE ct direction reply counter return"
+ 
+ 	nft "add chain $NFTABLE_NAME PSW_OUTPUT_MANGLE"
+@@ -1190,6 +1191,7 @@
+ 		nft "flush chain $NFTABLE_NAME PSW_NAT"
+ 		nft "add rule $NFTABLE_NAME PSW_NAT ip daddr @$NFTSET_LAN counter return"
+ 		nft "add rule $NFTABLE_NAME PSW_NAT ip daddr @$NFTSET_VPS counter return"
++		nft "add rule $NFTABLE_NAME PSW_NAT ip dscp 26 counter return comment \"UU-DSCP-26\""
+ 		nft "add rule $NFTABLE_NAME dstnat ip protocol tcp counter jump PSW_NAT"
+ 
+ 		nft "add chain $NFTABLE_NAME PSW_OUTPUT_NAT"
