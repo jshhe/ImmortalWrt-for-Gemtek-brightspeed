@@ -1,5 +1,7 @@
 # B 方案验证结果：macvlan WAN 硬件卸载
 
+> **2026-12-11 状态更新**：本文验证仅覆盖了 **IPv4** macvlan 卸载（IPv4 FOE 直接内联完整 48-bit SMAC，因此工作正常）。实测 **IPv6** 走 macvlan/DSA/PPE2 时会因 `airoha_ppe.c` 硬编码 `smac_id = port->id` 且 `UPDMEM` 只写 PPE1 未写 PPE2 而改写错误源 MAC 断流，同时 FE `LMIN..LMAX` 未覆盖 DSA/macvlan 也会导致部分场景不触发硬件卸载。完整根因与 4 补丁修复方案见 [macvlan-PPE-根因与修复记录.md](macvlan-PPE-根因与修复记录.md)。
+
 **验证时间**：2026-12-05 深夜，刷机（`96a8a58`）并重建三拨之后
 **结论**：**成功。补丁生效，macvlan WAN 的上行流量已进入 Airoha PPE。**
 

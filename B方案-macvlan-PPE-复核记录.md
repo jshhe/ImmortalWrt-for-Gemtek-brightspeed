@@ -1,5 +1,7 @@
 # B 方案（macvlan → PPE 硬件卸载）独立复核记录
 
+> **2026-12-11 状态更新**：原 `72ab169605` 仅补齐了 `macvlan` 的 `ndo_fill_forward_path` 和 `fw4.uc` 的 `macvlan` 递归，**遗漏了 Airoha PPE IPv6 `smac_id` 硬编码、PPE2 `UPDMEM` 未初始化、FE My-MAC 范围未覆盖 DSA/macvlan 上层设备，以及 `fw4.uc` 软件回退路径未解析下层设备**，导致 IPv6 与 UU 远控 P2P 在绑定后断流（`aa9692601f` 曾回退该提交）。上述 4 处根因已在 2026-12-11 全部修复并编入新固件，详见 [macvlan-PPE-根因与修复记录.md](macvlan-PPE-根因与修复记录.md)。
+
 复核时间：2026-12-05 晚
 复核对象：`72ab169605` 的两个补丁
 复核方式：读源码 + 在 R3G 实机取证 + 手工推演路径栈
