@@ -1,0 +1,45 @@
+From: jshhe <gerryyyds@icloud.com>
+Date: Fri, 11 Dec 2026 15:50:00 +0800
+Subject: [PATCH] net: phylink: require USXGMII in-band speed to match copper PHY
+
+In non-rate-matching USXGMII in-band mode, the host PCS decodes the
+16-bit USXGMII auto-negotiation word emitted by the PHY while phylib
+tracks the negotiated copper speed independently. If the PHY host-side
+SerDes retains a stale in-band word from an earlier negotiation (for
+example 100Mbps after the copper link rapidly renegotiated to 2.5Gbps),
+phylink still brings the interface up at the stale PCS speed even though
+the copper and host sides are desynchronized and drop all traffic.
+
+Holding link_state.link down while the USXGMII PCS speed disagrees with
+the copper PHY speed prevents publishing a false carrier and allows PHY
+SerDes recovery loops that rely on netif_carrier_ok() to retry until the
+in-band word matches the negotiated copper speed.
+
+Signed-off-by: jshhe <gerryyyds@icloud.com>
+---
+ drivers/net/phy/phylink.c | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+--- a/drivers/net/phy/phylink.c
++++ b/drivers/net/phy/phylink.c
+@@ -1777,7 +1777,19 @@ static void phylink_resolve(struct work_
+ 					pl->phy_state.rate_matching;
+ 				link_state.speed = pl->phy_state.speed;
+ 				link_state.duplex = pl->phy_state.duplex;
+-			}
++			} else if (link_state.interface == PHY_INTERFACE_MODE_USXGMII &&
++				   link_state.link &&
++				   link_state.speed != SPEED_UNKNOWN &&
++				   pl->phy_state.speed != SPEED_UNKNOWN &&
++				   link_state.speed != pl->phy_state.speed) {
++				/* In non-rate-matching USXGMII in-band mode
++				 * the PCS in-band word must match the copper
++				 * PHY speed; otherwise the SerDes and media
++				 * sides are desynchronized and frames are
++				 * dropped. Hold carrier down until PCS syncs.
++				 */
++				link_state.link = false;
++			}
+ 
+ 			/* If we have a PHY, we need to update with the PHY
+ 			 * flow control bits.

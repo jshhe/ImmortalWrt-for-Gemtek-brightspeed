@@ -1,0 +1,132 @@
+From: jshhe <gerryyyds@icloud.com>
+Date: Fri, 11 Dec 2026 15:52:00 +0800
+Subject: [PATCH] net: phy: realtek: retrigger RTK SerDes flow_s on speed change
+
+On RTL8261BE boards opting into realtek,patch-rtk-serdes, rapid copper
+renegotiations (such as a USB 2.5GbE NIC coming up briefly at 100Mbps
+and dropping 1 second later to renegotiate 2.5Gbps) can occur while
+rtk_serdes_state is still in RELEASE or CHECK_CARRIER before reaching
+IDLE.
+
+Because !phydev->link previously only reset the state machine from IDLE,
+the second copper AN cycle skipped the flow_s pulse. The RTL8261BE host
+USXGMII SerDes kept advertising the stale 100Mbps in-band word (0xF201)
+while the copper side ran at 2.5Gbps, causing AN7581 USXGMII PCS to lock
+at 100Mbps and blackhole all traffic in both directions.
+
+Track the copper speed for which flow_s was last pulsed:
+1. Reset back to PULSE on !phydev->link when netdev carrier had already
+   come up (in addition to IDLE), while preserving the retry state when
+   carrier has not yet recovered after a pulse.
+2. Whenever copper link and AN are complete at a speed different from
+   rtk_serdes_speed, restart the flow_s pulse sequence immediately.
+3. If a pulse runs while phylib already considers the PHY PHY_RUNNING,
+   report phydev->link = false for that poll so phylink tears down the
+   stale speed and re-publishes the new PHY speed on the next poll.
+
+Signed-off-by: jshhe <gerryyyds@icloud.com>
+---
+ drivers/net/phy/realtek/realtek.h      |  1 +
+ drivers/net/phy/realtek/realtek_main.c | 42 +++++++++++++++++++++++---
+ 2 files changed, 38 insertions(+), 5 deletions(-)
+
+--- a/drivers/net/phy/realtek/realtek.h
++++ b/drivers/net/phy/realtek/realtek.h
+@@ -18,6 +18,7 @@
+ struct rtl826x_priv {
+ 	struct rtlgen_phy_patch_db *patch;
+ 	enum rtl826x_rtk_serdes_state rtk_serdes_state;
++	int rtk_serdes_speed;
+ 	u32 rtk_serdes_pulse_count;
+ 	u8 rtk_serdes_carrier_polls;
+ 	bool enable_pma_low_power:1;
+--- a/drivers/net/phy/realtek/realtek_main.c
++++ b/drivers/net/phy/realtek/realtek_main.c
+@@ -3370,8 +3370,10 @@
+ 	priv->enable_pma_low_power = device_property_read_bool(dev, "realtek,enable-pma-low-power");
+ 	priv->patch_rtk_serdes =
+ 		device_property_read_bool(dev, "realtek,patch-rtk-serdes");
+-	if (priv->patch_rtk_serdes)
++	if (priv->patch_rtk_serdes) {
+ 		priv->rtk_serdes_state = RTL826X_RTK_SERDES_PULSE;
++		priv->rtk_serdes_speed = SPEED_UNKNOWN;
++	}
+ 	priv->phydev = phydev;
+ 	phydev->priv = priv;
+ 
+@@ -3570,6 +3572,7 @@
+ 		priv->rtk_serdes_state = RTL826X_RTK_SERDES_PULSE;
+ 		priv->rtk_serdes_pulse_count = 0;
+ 		priv->rtk_serdes_carrier_polls = 0;
++		priv->rtk_serdes_speed = SPEED_UNKNOWN;
+ 		/* phylink re-enters this callback on every netdev open, after
+ 		 * the in-band PCS has been latched again. Re-apply the tuned
+ 		 * flow_s values here as well so that path does not depend on
+@@ -3621,14 +3624,24 @@
+ 	priv->rtk_serdes_pulse_count++;
+ 	if (priv->rtk_serdes_pulse_count == 1)
+ 		phydev_info(phydev,
+-			    "pulsed RTK SerDes flow_s 0x8003->0x80aa/0x5078 after copper AN\n");
++			    "pulsed RTK SerDes flow_s 0x8003->0x80aa/0x5078 after copper AN (%s)\n",
++			    phy_speed_to_str(phydev->speed));
+ 	else
+ 		phydev_dbg(phydev, "repeated RTK SerDes flow_s pulse %u\n",
+ 			   priv->rtk_serdes_pulse_count);
+ 
++	priv->rtk_serdes_speed = phydev->speed;
+ 	priv->rtk_serdes_state = RTL826X_RTK_SERDES_RELEASE;
+ 	priv->rtk_serdes_carrier_polls = 0;
+ 
++	/* If phylib already considers the PHY running (e.g. a silent copper
++	 * speed change or carrier-lost retry), drop phydev->link for this poll
++	 * so phylink tears down any stale link state and re-publishes the new
++	 * PHY speed once the host SerDes settles on the next poll.
++	 */
++	if (phydev->state == PHY_RUNNING)
++		phydev->link = false;
++
+ 	return 0;
+ }
+ 
+@@ -3690,14 +3703,17 @@
+ 
+ 	if (!phydev->link) {
+ 		/* A flow_s pulse can make C45 report link down while AN restarts.
+-		 * Keep the retry state across that interval. The initial pulse still
+-		 * waits for a reported copper link, while a pending retry may consume
+-		 * the carrier grace window even when the link is latched down.
++		 * Keep the retry state across that interval while carrier has not
++		 * yet recovered. Once carrier is up (or state is IDLE), a copper
++		 * link drop starts a fresh AN cycle and must re-pulse flow_s.
+ 		 */
+-		if (priv->rtk_serdes_state == RTL826X_RTK_SERDES_IDLE) {
++		if (priv->rtk_serdes_state == RTL826X_RTK_SERDES_IDLE ||
++		    (phydev->attached_dev &&
++		     netif_carrier_ok(phydev->attached_dev))) {
+ 			priv->rtk_serdes_state = RTL826X_RTK_SERDES_PULSE;
+ 			priv->rtk_serdes_pulse_count = 0;
+ 			priv->rtk_serdes_carrier_polls = 0;
++			priv->rtk_serdes_speed = SPEED_UNKNOWN;
+ 		}
+ 
+ 		if (!aneg_done || priv->rtk_serdes_state == RTL826X_RTK_SERDES_PULSE) {
+@@ -3706,6 +3722,19 @@
+ 		}
+ 	}
+ 
++	if (phydev->link && aneg_done &&
++	    priv->rtk_serdes_state != RTL826X_RTK_SERDES_PULSE &&
++	    phydev->speed != SPEED_UNKNOWN &&
++	    phydev->speed != priv->rtk_serdes_speed) {
++		phydev_info(phydev,
++			    "copper speed changed %s->%s, restarting RTK SerDes\n",
++			    phy_speed_to_str(priv->rtk_serdes_speed),
++			    phy_speed_to_str(phydev->speed));
++		priv->rtk_serdes_state = RTL826X_RTK_SERDES_PULSE;
++		priv->rtk_serdes_pulse_count = 0;
++		priv->rtk_serdes_carrier_polls = 0;
++	}
++
+ 	if (priv->rtk_serdes_state == RTL826X_RTK_SERDES_IDLE) {
+ 		if (!phydev->attached_dev ||
+ 		    netif_carrier_ok(phydev->attached_dev))
