@@ -1,0 +1,90 @@
+From: Antigravity <antigravity@local>
+Subject: [PATCH] luci-app-passwall: prevent power-loss corruption of /etc/init.d/mwan3
+
+PassWall previously invoked BusyBox `sed -i` directly on /etc/init.d/mwan3
+on every start and stop. BusyBox `sed -i` creates a 0600 temp file and
+renames it without fsync; an unexpected power loss during the UBIFS
+writeback window leaves a 0-byte 0600 /overlay/upper/etc/init.d/mwan3 that
+masks /rom/etc/init.d/mwan3 and prevents procd from starting S19mwan3 on
+subsequent boots.
+
+Make the hook idempotent and crash-safe:
+- Guard mwan3_start() on the active passwall nftables table so stop/shutdown
+  does not need to rewrite /etc/init.d/mwan3 at all.
+- Auto-heal a missing, truncated, or non-executable /etc/init.d/mwan3 from
+  /rom/etc/init.d/mwan3 using chmod 755 + sync + atomic rename + sync.
+- Skip Flash writes completely when the guarded hooks are already installed;
+  only rewrite once via a validated temp file with chmod 755 and dual sync.
+
+---
+diff --git a/applications/luci-app-passwall/root/usr/share/passwall/nftables.sh b/applications/luci-app-passwall/root/usr/share/passwall/nftables.sh
+index e076c9b..1c89ac4 100644
+--- a/applications/luci-app-passwall/root/usr/share/passwall/nftables.sh
++++ b/applications/luci-app-passwall/root/usr/share/passwall/nftables.sh
+@@ -868,16 +868,52 @@ filter_direct_node_list() {
+ 	done
+ }
+ 
++restore_mwan3_init() {
++	[ -f "/rom/etc/init.d/mwan3" ] || return 0
++	if [ ! -s "/etc/init.d/mwan3" ] || [ ! -x "/etc/init.d/mwan3" ] || \
++		! grep -q '^start_service()' /etc/init.d/mwan3 2>/dev/null; then
++		local tmp="/etc/init.d/.mwan3.restore.$$"
++		cp -f /rom/etc/init.d/mwan3 "$tmp" && \
++			chmod 755 "$tmp" && \
++			sync && \
++			mv -f "$tmp" /etc/init.d/mwan3 && \
++			sync || rm -f "$tmp"
++	fi
++}
++
+ del_script_mwan3() {
+-	[ -s "/etc/init.d/mwan3" ] && sed -i "/${CONFIG}/d" /etc/init.d/mwan3 >/dev/null 2>&1
++	restore_mwan3_init
++	return 0
+ }
+ 
+ add_script_mwan3() {
+-	del_script_mwan3
+-	[ -s "/etc/init.d/mwan3" ] && {
+-		sed -i '/start_service()/,/}/ s/^}/    \/usr\/share\/passwall\/nftables.sh mwan3_start\n}/' /etc/init.d/mwan3
+-		sed -i '/stop_service().*{/a \    \/usr\/share\/passwall\/nftables.sh mwan3_stop' /etc/init.d/mwan3
+-	}
++	restore_mwan3_init
++	[ -s "/etc/init.d/mwan3" ] || return 0
++
++	local start_hook='[ -x /usr/share/passwall/nftables.sh ] && /usr/share/passwall/nftables.sh mwan3_start || true'
++	local stop_hook='[ -x /usr/share/passwall/nftables.sh ] && /usr/share/passwall/nftables.sh mwan3_stop || true'
++
++	if grep -Fq "$start_hook" /etc/init.d/mwan3 2>/dev/null && \
++		grep -Fq "$stop_hook" /etc/init.d/mwan3 2>/dev/null; then
++		[ -x "/etc/init.d/mwan3" ] || { chmod 755 /etc/init.d/mwan3; sync; }
++		return 0
++	fi
++
++	local tmp="/etc/init.d/.mwan3.psw.$$"
++	awk -v cfg="$CONFIG" -v sh="$start_hook" -v st="$stop_hook" '
++		index($0, "/usr/share/" cfg "/nftables.sh") { next }
++		/^start_service\(\)/ { in_start = 1 }
++		in_start && /^}/ { print "    " sh; in_start = 0 }
++		{ print }
++		/^stop_service\(\).*\{/ { print "    " st }
++	' /etc/init.d/mwan3 > "$tmp"
++
++	if [ -s "$tmp" ] && grep -q '^start_service()' "$tmp" && \
++		grep -q '^stop_service()' "$tmp"; then
++		chmod 755 "$tmp" && sync && mv -f "$tmp" /etc/init.d/mwan3 && sync
++	else
++		rm -f "$tmp"
++	fi
+ }
+ 
+ MWAN3_RULE_ARGS="-m connmark --mark ${FWMARK}/0xffffffff -j RETURN"
+@@ -892,6 +928,7 @@ mwan3_stop() {
+ }
+ 
+ mwan3_start() {
++	nft list table $NFTABLE_NAME >/dev/null 2>&1 || return 0
+ 	nft list chain ip mangle mwan3_hook >/dev/null 2>&1 || return 0
+ 	mwan3_stop
+ 	iptables -w 5 -t mangle -I mwan3_hook 1 ${MWAN3_RULE_ARGS} >/dev/null 2>&1 || \
