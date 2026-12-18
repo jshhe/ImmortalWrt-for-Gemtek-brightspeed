@@ -4,11 +4,65 @@
 . /lib/functions/network.sh
 . /lib/netifd/netifd-proto.sh
 
+v6_passthrough_enabled () {
+	[ -n "$INTERFACE" ] && [ "$(uci -q get "network.$INTERFACE.v6_passthrough" 2>/dev/null)" = "1" ]
+}
+
+v6_passthrough_ra_unchanged () {
+	local device="$1"
+	local cur_addr cur_gw new_addr new_gw count entry rest cand status cur_ip
+
+	[ -s "/etc/v6-passthrough/$device" ] || return 1
+	cur_addr="$(cat "/etc/v6-passthrough/$device" 2>/dev/null)"
+	cur_gw="$(cat "/etc/v6-passthrough/$device.gw" 2>/dev/null)"
+	[ -n "$cur_addr" ] || return 1
+
+	count=0
+	new_addr=""
+	for entry in $ADDRESSES; do
+		cand="${entry%%/*}"
+		case "$cand" in
+			""|fe80:*|FE80:*) continue ;;
+		esac
+		new_addr="$cand"
+		count=$((count + 1))
+	done
+	[ "$count" -eq 1 ] && [ "$new_addr" = "$cur_addr" ] || return 1
+
+	new_gw=""
+	for entry in $RA_ROUTES; do
+		case "$entry" in
+			"::/0,"*)
+				rest="${entry#::/0,}"
+				cand="${rest%%,*}"
+				[ -n "$cand" ] && { new_gw="$cand"; break; }
+				;;
+		esac
+	done
+	if [ -n "$new_gw" ] && [ "$new_gw" != "$cur_gw" ]; then
+		return 1
+	fi
+
+	# Ensure kernel device doesn't still hold the passthrough /128
+	[ -z "$(ip -6 -o addr show dev "$device" to "$cur_addr/128" 2>/dev/null)" ] || return 1
+
+	# Ensure netifd interface is up and no longer advertising the passthrough /128 on device
+	status="$(ubus call "network.interface.$INTERFACE" status 2>/dev/null)" || return 1
+	[ "$(printf '%s' "$status" | jsonfilter -e '@.up' 2>/dev/null)" = "true" ] || return 1
+	cur_ip="$(printf '%s' "$status" | jsonfilter -e '@["ipv6-address"][0].address' 2>/dev/null)"
+	[ -z "$cur_ip" ] || return 1
+
+	return 0
+}
+
 setup_interface () {
 	local device="$1"
 	local iaid
 	local prefsig=""
 	local addrsig=""
+	local skip_addr=0
+
+	v6_passthrough_enabled && skip_addr=1
 
 	# Apply IPv6 / ND configuration
 	HOPLIMIT=$(cat /proc/sys/net/ipv6/conf/$device/hop_limit)
@@ -84,7 +138,7 @@ setup_interface () {
 		entry="${entry#*,}"
 		local valid="${entry%%,*}"
 
-		proto_add_ipv6_address "$addr" "$mask" "$preferred" "$valid" 1
+		[ "$skip_addr" = 1 ] || proto_add_ipv6_address "$addr" "$mask" "$preferred" "$valid" 1
 		addrsig="$addrsig $addr/$mask"
 
 		if [ -z "$RA_ADDRESSES" -a -z "$RA_ROUTES" -a \
@@ -248,7 +302,11 @@ case "$2" in
 		setup_interface "$1"
 	;;
 	ra-updated)
-		[ -n "$ADDRESSES$RA_ADDRESSES$PREFIXES$USERPREFIX" ] && setup_interface "$1"
+		if v6_passthrough_enabled && v6_passthrough_ra_unchanged "$1"; then
+			:
+		else
+			[ -n "$ADDRESSES$RA_ADDRESSES$PREFIXES$USERPREFIX" ] && setup_interface "$1"
+		fi
 	;;
 	started|stopped|unbound)
 		teardown_interface "$1"
