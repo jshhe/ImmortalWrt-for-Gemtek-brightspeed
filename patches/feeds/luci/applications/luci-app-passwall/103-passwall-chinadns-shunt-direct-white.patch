@@ -1,0 +1,61 @@
+From: Antigravity <antigravity@local>
+Subject: [PATCH] luci-app-passwall: split _direct shunt domains into chinadns-ng shuntdirect group
+
+When dns_shunt is set to chinadns-ng, helper_chinadns_add.lua merged
+shunt_direct_host into group shuntlist, forwarding _direct shunt domains
+to DNS_TRUST and adding their resolved IPs to psw_shunt / psw_shunt6
+(sending traffic through Xray and hitting udp_proxy_drop_ports).
+
+Split shunt_direct_host into a dedicated group shuntdirect using
+DNS_LOCAL and psw_white / psw_white6 (higher priority than shuntlist to
+match shunt rule order, without no-ipv6). Keep shunt_proxy_host and
+shunt_black_host in group shuntlist, and apply no-ipv6 tag:shuntlist
+when filter_proxy_ipv6 (NO_IPV6_TRUST) is enabled.
+
+---
+--- a/applications/luci-app-passwall/root/usr/share/passwall/helper_chinadns_add.lua
++++ b/applications/luci-app-passwall/root/usr/share/passwall/helper_chinadns_add.lua
+@@ -564,15 +564,32 @@
+ 		os.rename(shunt_direct_host_tmp, shunt_direct_host)
+ 	end
+ 
++	local shunt_direct_file
++	if is_file_nonzero(shunt_direct_host) then
++		shunt_direct_file = shunt_direct_host
++	end
++
+ 	local shunt_file
+ 	if is_file_nonzero(shunt_black_host) then
+ 		shunt_file = shunt_black_host
+ 	end
+-	if is_file_nonzero(shunt_direct_host) then
+-		shunt_file = (shunt_file and shunt_file .. "," or "") .. shunt_direct_host
+-	end
+ 	if is_file_nonzero(shunt_proxy_host) then
+ 		shunt_file = (shunt_file and shunt_file .. "," or "") .. shunt_proxy_host
++	end
++
++	if shunt_direct_file then
++		local sets = {
++			setflag .. "psw_white",
++			setflag .. "psw_white6"
++		}
++		tmp_lines = {
++			"group shuntdirect",
++			"group-dnl " .. shunt_direct_file,
++			"group-upstream " .. DNS_LOCAL,
++			"group-ipset " .. table.concat(sets, ",")
++		}
++		insert_array_after(config_lines, tmp_lines, "#--2")
++		log(string.format("  - Sing-Box/Xray直连分流域名(shuntdirect)：%s", DNS_LOCAL or "默认"))
+ 	end
+ 
+ 	if shunt_file then
+@@ -592,6 +609,7 @@
+ 			"group-upstream " .. DNS_TRUST,
+ 			"group-ipset " .. table.concat(sets, ",")
+ 		}
++		if NO_IPV6_TRUST == "1" then table.insert(tmp_lines, "no-ipv6 tag:shuntlist") end
+ 		insert_array_after(config_lines, tmp_lines, "#--2")
+ 	end
+ end
