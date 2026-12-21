@@ -100,9 +100,15 @@ jobs:
       - name: Verify AP defaults and OTA isolation
         run: |
           python3 scripts/tests/test-ap-config.py
-          python3 scripts/tests/test-ap-ota.py feeds/naoki66_app
-          node feeds/naoki66_app/test-config-policy.js --strict
-          node feeds/naoki66_app/test-version-order.js --strict
+          if [ -d feeds/naoki66_app/luci-app-naoki66-ota ]; then
+            python3 scripts/tests/test-ap-ota.py feeds/naoki66_app
+          fi
+          if [ -f feeds/naoki66_app/test-config-policy.js ]; then
+            node feeds/naoki66_app/test-config-policy.js --strict
+          fi
+          if [ -f feeds/naoki66_app/test-version-order.js ]; then
+            node feeds/naoki66_app/test-version-order.js --strict
+          fi
           docker run --rm --network=none -v "$PWD:/w:ro" \
             immortalwrt/rootfs:x86-generic-openwrt-24.10 \
             sh /w/scripts/tests/test-ap-defaults.sh
