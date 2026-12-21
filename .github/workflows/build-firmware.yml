@@ -74,6 +74,12 @@ jobs:
           echo "device_product=${device_model%-AP}" >> $GITHUB_OUTPUT
           echo "Build version: ImmortalWrt-for-Gemtek-brightspeed $device_model $version_number"
 
+      - name: Free disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h
+
       - name: Setup build environment
         run: |
           sudo apt update
@@ -153,7 +159,7 @@ jobs:
       - name: Build Firmware
         shell: bash
         run: |
-          make -j2 world BUILD_LOG=1 2>&1 | tee build.log
+          make -j$(nproc) world BUILD_LOG=1 2>&1 | tee build.log
 
       - name: Verbose retry on build failure
         if: failure()
