@@ -57,3 +57,17 @@ docs/xr1710g-cpu1-bit63-investigation.md
 .gitignore
 docs/xr1710g-npu-enabled-uplink-20261108.md
 docs/xr1710g-npu-speedtest-investigation-20261108.md
+
+# Local build output (76 MB image, not source)
+/firmware-out/
+
+# Router full-flash backups: hundreds of MB of raw binaries, and the config
+# bundles inside contain plaintext credentials (/etc/educnt.conf, dropbear keys).
+# Keep them on disk, never in git.
+/backups/
+
+# Local personal/session markdown notes (distinct from upstream /docs)
+/documents/
+
+# Local workspace scratch / temporary scripts
+/.tmp/
