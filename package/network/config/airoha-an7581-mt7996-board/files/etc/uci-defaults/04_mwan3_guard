@@ -1,0 +1,5 @@
+#!/bin/sh
+
+[ -x /etc/init.d/mwan3-guard ] && /etc/init.d/mwan3-guard enable
+
+exit 0
