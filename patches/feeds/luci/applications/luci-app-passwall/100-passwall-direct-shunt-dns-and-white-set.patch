@@ -1,0 +1,47 @@
+From: Antigravity <antigravity@local>
+Subject: [PATCH] luci-app-passwall: route _direct shunt rules to LOCAL_DNS and white sets
+
+When a shunt rule resolves to _direct (directly or via _default),
+helper_dnsmasq.lua still forwarded matching domains to TUN_DNS and placed
+their resolved IPs into the psw_shunt / psw_shunt6 sets. Route _direct
+shunt rules to LOCAL_DNS and psw_white / psw_white6 instead so direct
+shunt traffic stays off the proxy path.
+
+---
+--- a/applications/luci-app-passwall/root/usr/share/passwall/helper_dnsmasq.lua
++++ b/applications/luci-app-passwall/root/usr/share/passwall/helper_dnsmasq.lua
+@@ -664,17 +664,25 @@
+ 						_node_id = default_node_id
+ 					end
+ 
+-					fwd_dns = TUN_DNS
+-
+-					local sets = {
+-						setflag_4 .. "psw_shunt",
+-						setflag_6 .. "psw_shunt6"
+-					}
+-					if FLAG ~= "default" then
++					local sets
++					if _node_id == "_direct" then
++						fwd_dns = LOCAL_DNS
++						sets = {
++							setflag_4 .. "psw_white",
++							setflag_6 .. "psw_white6"
++						}
++					else
++						fwd_dns = TUN_DNS
+ 						sets = {
+-							setflag_4 .. "psw_" .. FLAG .. "_shunt",
+-							setflag_6 .. "psw_" .. FLAG .. "_shunt6"
++							setflag_4 .. "psw_shunt",
++							setflag_6 .. "psw_shunt6"
+ 						}
++						if FLAG ~= "default" then
++							sets = {
++								setflag_4 .. "psw_" .. FLAG .. "_shunt",
++								setflag_6 .. "psw_" .. FLAG .. "_shunt6"
++							}
++						end
+ 					end
+ 
+ 					local domain_list = s.domain_list or ""
