@@ -1,0 +1,124 @@
+From: local <local@xr1710g>
+Subject: [PATCH] curl: drop unused libcurl-gnutls variant
+
+This firmware builds libcurl with OpenSSL (CONFIG_LIBCURL_OPENSSL=y) and
+never selects libcurl-gnutls. Leaving Package/libcurl-gnutls defined in
+net/curl/Makefile causes OpenWrt metadata (tmp/.packagedeps) to
+unconditionally pull gnutls, libidn2, libunistring, and gettext-full/host
+into every build.
+
+Drop Package/libcurl-gnutls and its gnutls variant wiring while preserving
+curl and libcurl (default/OpenSSL variant) unchanged.
+
+--- a/net/curl/Makefile
++++ b/net/curl/Makefile
+@@ -108,87 +108,8 @@
+   source "$(SOURCE)/Config.in"
+ endef
+ 
+-define Package/libcurl-gnutls
+-  $(call Package/curl/Default)
+-  SECTION:=libs
+-  CATEGORY:=Libraries
+-  DEPENDS:=+libgnutls +libidn2 +zlib
+-  TITLE+= library (GnuTLS)
+-  ABI_VERSION:=$(PKG_ABI_VERSION)
+-  VARIANT:=gnutls
+-endef
+-
+ TARGET_CFLAGS += $(FPIC)
+ TARGET_LDFLAGS += -Wl,--gc-sections
+-
+-ifeq ($(BUILD_VARIANT),gnutls)
+-
+-# libcurl-gnutls has a fixed feature set, the LIBCURL_* options do not apply
+-CONFIGURE_ARGS += \
+-	$(call autoconf_bool,CONFIG_IPV6,ipv6) \
+-	--with-gnutls="$(STAGING_DIR)/usr" \
+-	--with-libidn2="$(STAGING_DIR)/usr" \
+-	--with-zlib="$(STAGING_DIR)/usr" \
+-	--with-ca-path="/etc/ssl/certs/" \
+-	--enable-shared \
+-	--enable-static \
+-	--without-brotli \
+-	--without-libssh2 \
+-	--without-winidn \
+-	--without-nghttp2 \
+-	--without-nghttp3 \
+-	--without-wolfssl \
+-	--without-libpsl \
+-	--without-openssl \
+-	--without-schannel \
+-	--without-zstd \
+-	--disable-libcurl-option \
+-	--disable-ares \
+-	--disable-sspi \
+-	--disable-basic-auth \
+-	--disable-bearer-auth \
+-	--disable-digest-auth \
+-	--disable-kerberos-auth \
+-	--disable-negotiate-auth \
+-	--disable-aws \
+-	--disable-ldap \
+-	--disable-ldaps \
+-	--disable-mqtt \
+-	--disable-rtsp \
+-	--disable-dict \
+-	--disable-telnet \
+-	--disable-tftp \
+-	--disable-pop3 \
+-	--disable-imap \
+-	--disable-smtp \
+-	--disable-gopher \
+-	--disable-file \
+-	--disable-ftp \
+-	--disable-debug \
+-	--disable-manual \
+-	--disable-verbose
+-
+-define Build/Compile
+-	$(call Build/Compile/Default)
+-	patchelf --set-soname 'libcurl-gnutls.so.$(PKG_ABI_VERSION)' $(PKG_BUILD_DIR)/lib/.libs/libcurl.so.$(PKG_ABI_VERSION).*
+-endef
+-
+-# patchelf puts the new string table at the end of the file, sstrip -z cuts
+-# its trailing zero bytes and readelf can no longer read the SONAME
+-ifeq ($(CONFIG_NO_STRIP),)
+-STRIP:=$(TARGET_CROSS)strip --strip-all
+-endif
+-
+-# Only the headers and libcurl-gnutls.so, so nothing that links with -lcurl
+-# picks up this build
+-define Build/InstallDev
+-	$(INSTALL_DIR) $(1)/usr/include $(1)/usr/lib
+-	$(CP) $(PKG_INSTALL_DIR)/usr/include/curl $(1)/usr/include/
+-	$(CP) $(PKG_INSTALL_DIR)/usr/lib/libcurl.so.$(PKG_ABI_VERSION).* $(1)/usr/lib/libcurl-gnutls.so.$(PKG_ABI_VERSION)
+-	$(LN) libcurl-gnutls.so.$(PKG_ABI_VERSION) $(1)/usr/lib/libcurl-gnutls.so
+-endef
+-
+-else
+ 
+ CONFIGURE_ARGS += \
+ 	--disable-debug \
+@@ -256,8 +177,6 @@
+ 	$(LN) $(STAGING_DIR)/usr/bin/curl-config $(2)/bin/
+ endef
+ 
+-endif
+-
+ define Package/curl/install
+ 	$(INSTALL_DIR) $(1)/usr/bin
+ 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/curl $(1)/usr/bin/
+@@ -268,12 +187,5 @@
+ 	$(CP) $(PKG_INSTALL_DIR)/usr/lib/libcurl.so.* $(1)/usr/lib/
+ endef
+ 
+-define Package/libcurl-gnutls/install
+-	$(INSTALL_DIR) $(1)/usr/lib
+-	$(CP) $(PKG_INSTALL_DIR)/usr/lib/libcurl.so.$(PKG_ABI_VERSION).* $(1)/usr/lib/libcurl-gnutls.so.$(PKG_ABI_VERSION)
+-	$(LN) libcurl-gnutls.so.$(PKG_ABI_VERSION) $(1)/usr/lib/libcurl-gnutls.so
+-endef
+-
+ $(eval $(call BuildPackage,libcurl))
+ $(eval $(call BuildPackage,curl))
+-$(eval $(call BuildPackage,libcurl-gnutls))

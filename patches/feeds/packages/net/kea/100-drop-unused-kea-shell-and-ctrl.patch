@@ -1,0 +1,119 @@
+From: local <local@xr1710g>
+Subject: [PATCH] kea: drop unused kea-shell and kea-ctrl subpackages
+
+This firmware only uses kea-dhcp6 (and kea-libs). Leaving the unselected
+kea-shell and kea-ctrl subpackages in net/kea/Makefile causes OpenWrt
+metadata (tmp/.packagedeps) to unconditionally pull python3-package.mk
+(python3/host, target python3, sqlite3, dbus, glib2, bluez, gdbm) and
+procps-ng into every build.
+
+Drop kea-shell and kea-ctrl while preserving kea-dhcp6, kea-libs, and all
+other Kea subpackages unchanged.
+
+--- a/net/kea/Makefile
++++ b/net/kea/Makefile
+@@ -26,9 +26,6 @@
+ include $(INCLUDE_DIR)/package.mk
+ include $(INCLUDE_DIR)/meson.mk
+ 
+-PYTHON3_PKG_BUILD:=0
+-include ../../lang/python/python3-package.mk
+-
+ define Package/kea/Default
+   SECTION:=net
+   CATEGORY:=Network
+@@ -41,7 +38,6 @@
+ /etc/kea/
+ endef
+ 
+-Package/kea-ctrl/conffiles = $(Package/kea/conffiles)
+ Package/kea-dhcp4/conffiles = $(Package/kea/conffiles)
+ Package/kea-dhcp6/conffiles = $(Package/kea/conffiles)
+ Package/kea-dhcp-ddns/conffiles = $(Package/kea/conffiles)
+@@ -73,17 +69,6 @@
+ endef
+ 
+ ###### *************************************************************************
+-define Package/kea-ctrl
+-  $(call Package/kea/Default)
+-  TITLE+=Control
+-  DEPENDS:=+procps-ng +procps-ng-ps +kea-dhcp4 \
+-    +IPV6:kea-dhcp6 +kea-dhcp-ddns
+-endef
+-define Package/kea-ctrl/description
+-	Tool to start, stop, reconfigure, and report status for the Kea servers.
+-endef
+-
+-###### *************************************************************************
+ define Package/kea-dhcp4
+   $(call Package/kea/Default)
+   TITLE+=DHCP Server v4
+@@ -181,21 +166,10 @@
+ endef
+ 
+ ###### *************************************************************************
+-define Package/kea-shell
+-  $(call Package/kea/Default)
+-  TITLE+=shell
+-  DEPENDS:=+kea-libs +python3-light +python3-urllib +python3-openssl
+-endef
+-define Package/kea-shell/description
+-     This simple text client uses the REST interface to connect to the Kea
+-Control Agent.
+-endef
+-
+-###### *************************************************************************
+ define Package/kea-uci
+   $(call Package/kea/Default)
+   TITLE+=UCI support
+-  DEPENDS:=@(PACKAGE_kea-ctrl||PACKAGE_kea-dhcp4||PACKAGE_kea-dhcp6||PACKAGE_kea-dhcp-ddns)
++  DEPENDS:=@(PACKAGE_kea-dhcp4||PACKAGE_kea-dhcp6||PACKAGE_kea-dhcp-ddns)
+ endef
+ define Package/kea-uci/description
+ 	Kea PROCD/UCI support. This package installs a UCI config file and
+@@ -255,12 +229,6 @@
+ 	$(CP) $(PKG_INSTALL_DIR)/usr/lib/kea/hooks/libdhcp_lease_cmds.so $(1)/usr/lib/kea/hooks
+ endef
+ 
+-define Package/kea-ctrl/install
+-	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/kea
+-	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/sbin/keactrl $(1)/usr/sbin/keactrl
+-	$(CP) $(PKG_INSTALL_DIR)/etc/kea/keactrl.conf $(1)/etc/kea/
+-endef
+-
+ define Package/kea-lfc/install
+ 	$(INSTALL_DIR) $(1)/usr/sbin
+ 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/sbin/kea-lfc $(1)/usr/sbin/kea-lfc
+@@ -269,18 +237,6 @@
+ define Package/kea-perfdhcp/install
+ 	$(INSTALL_DIR) $(1)/usr/sbin
+ 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/sbin/perfdhcp $(1)/usr/sbin/perfdhcp
+-endef
+-
+-define Package/kea-shell/install
+-	$(SED) '1s,^#!/.*python.*,#!/usr/bin/python3,' \
+-		$(PKG_INSTALL_DIR)/usr/sbin/kea-shell
+-	$(SED) "s,^sys.path.append.*,sys.path.append('$(PYTHON3_PKG_DIR)/kea')," \
+-		$(PKG_INSTALL_DIR)/usr/sbin/kea-shell
+-	$(INSTALL_DIR) $(1)/usr/sbin $(1)$(PYTHON3_PKG_DIR)/kea
+-	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/sbin/kea-shell $(1)/usr/sbin/kea-shell
+-	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/bin/shell/kea_conn.py \
+-		$(PKG_BUILD_DIR)/src/bin/shell/kea_connector3.py \
+-		$(1)$(PYTHON3_PKG_DIR)/kea/
+ endef
+ 
+ define Package/kea-uci/install
+@@ -295,7 +251,6 @@
+ 
+ $(eval $(call HostBuild))
+ $(eval $(call BuildPackage,kea-libs))
+-$(eval $(call BuildPackage,kea-ctrl))
+ $(eval $(call BuildPackage,kea-dhcp4))
+ $(eval $(call BuildPackage,kea-dhcp4-helper))
+ $(eval $(call BuildPackage,kea-dhcp6))
+@@ -305,5 +260,4 @@
+ $(eval $(call BuildPackage,kea-hook-lease-cmds))
+ $(eval $(call BuildPackage,kea-lfc))
+ $(eval $(call BuildPackage,kea-perfdhcp))
+-$(eval $(call BuildPackage,kea-shell))
+ $(eval $(call BuildPackage,kea-uci))
